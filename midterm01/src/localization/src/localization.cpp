@@ -39,7 +39,7 @@ int LocalizationApp::Start(int argc, char** argv) {
         return -1;
     }
     diag_file_.open(output_path.string() + ".diag.csv");
-    diag_file_ << "idx,converged,fitness,mahalanobis_sq,inflation,speed,gyro_bias,beta_deg,imu_samples,ms,load_ms,wait_ms,map_ms,ndt_ms\n";
+    diag_file_ << "idx,converged,fitness,mahalanobis_sq,inflation,speed,gyro_bias,beta_deg,imu_samples,ms,load_ms,wait_ms,map_ms,ndt_ms,iter_max,iter_min,iter_best,start_ms_max,start_ms_sum\n";
 
     if (!IndexPlyFiles(ply_path_) || !LoadMap()) {
         Shutdown();
@@ -393,7 +393,8 @@ bool LocalizationApp::RunLocalization() {
         const auto map_start = std::chrono::steady_clock::now();
         if (map_manager.Update(guess.block<3, 1>(0, 3))) matcher.SetTarget(map_manager.submap());
         const double map_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - map_start).count();
-        double ndt_ms = 0.0;
+        double ndt_ms = 0.0, start_ms_max = 0.0, start_ms_sum = 0.0;
+        int iter_max = 0, iter_min = 0, iter_best = 0;
 
         bool converged = false;
         double fitness = -1.0;
@@ -411,6 +412,14 @@ bool LocalizationApp::RunLocalization() {
             const auto ndt_start = std::chrono::steady_clock::now();
             converged = matcher.AlignMultiStart(input, starts, candidate, fitness);
             ndt_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ndt_start).count();
+            const auto& stats = matcher.last_stats();
+            if (!stats.iterations.empty()) {
+                iter_max = *std::max_element(stats.iterations.begin(), stats.iterations.end());
+                iter_min = *std::min_element(stats.iterations.begin(), stats.iterations.end());
+                iter_best = stats.best >= 0 ? stats.iterations[stats.best] : 0;
+                start_ms_max = *std::max_element(stats.ms.begin(), stats.ms.end());
+                for (const double v : stats.ms) start_ms_sum += v;
+            }
             if (converged) {
                 if (first) {
                     // 第 0 幀：init_guess 帶雜訊，直接以 NDT 結果作為濾波器初值
@@ -437,7 +446,8 @@ bool LocalizationApp::RunLocalization() {
         diag_file_ << processed << ',' << converged << ',' << fitness << ',' << info.mahalanobis_sq << ','
                    << info.inflation << ',' << estimator.speed() << ',' << estimator.bias() << ','
                    << estimator.beta() * 180.0 / M_PI << ',' << imu_interval.sample_count << ',' << ms << ',' << prepared.load_ms << ',' << wait_ms << ','
-                   << map_ms << ',' << ndt_ms << '\n';
+                   << map_ms << ',' << ndt_ms << ',' << iter_max << ',' << iter_min << ',' << iter_best << ','
+                   << start_ms_max << ',' << start_ms_sum << '\n';
         ++processed;
         rclcpp::spin_some(node_);
 

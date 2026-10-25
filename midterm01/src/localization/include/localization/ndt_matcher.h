@@ -19,10 +19,19 @@ public:
         double step_size = 0.2;
         double transformation_epsilon = 0.01;
         int max_iterations = 35;
-        int num_threads = 0;  // 多起點平行的執行緒數；0 = 每個起點一條（上限為核心數）
+        // 多起點平行的執行緒數；0 = 每個起點一條（上限為核心數）
+        int num_threads = 0;
     };
 
     using Cloud = pcl::PointCloud<pcl::PointXYZ>;
+
+    // 最近一次 AlignMultiStart 每個起點的迭代數與耗時，只用於量測延遲，不影響結果
+    struct StartStats {
+        std::vector<int> iterations;
+        std::vector<double> ms;
+        int best = -1;
+    };
+    const StartStats& last_stats() const { return stats_; }
 
     explicit NdtMatcher(const Config& config);
 
@@ -48,6 +57,7 @@ private:
     Config config_;
     Cloud::ConstPtr target_;
     std::vector<std::unique_ptr<Ndt>> ndts_;
+    StartStats stats_;
 };
 
 }  // namespace localization

@@ -1,6 +1,7 @@
 #include "localization/ndt_matcher.h"
 
 #include <algorithm>
+#include <chrono>
 
 #include <omp.h>
 
@@ -49,17 +50,22 @@ bool NdtMatcher::AlignMultiStart(Cloud::ConstPtr source, const std::vector<Eigen
     std::vector<Eigen::Matrix4f> results(count);
     std::vector<double> probabilities(count, 0.0);
     std::vector<char> ok(count, 0);
+    stats_.iterations.assign(count, 0);
+    stats_.ms.assign(count, 0.0);
 
     const int threads = std::max(1, std::min(config_.num_threads > 0 ? config_.num_threads : count, count));
 #pragma omp parallel for num_threads(threads) schedule(static, 1)
     for (int i = 0; i < count; ++i) {
         Ndt& ndt = *ndts_[i];
+        const auto start = std::chrono::steady_clock::now();
         Cloud aligned;
         ndt.setInputSource(source);
         ndt.align(aligned, guesses[i]);
         results[i] = ndt.getFinalTransformation();
         probabilities[i] = ndt.getTransformationProbability();
         ok[i] = ndt.hasConverged() && results[i].allFinite();
+        stats_.iterations[i] = ndt.getFinalNumIteration();
+        stats_.ms[i] = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     }
 
     // 選擇規則與逐起點序列版相同：依序比較，機率嚴格較大者勝出
@@ -68,6 +74,7 @@ bool NdtMatcher::AlignMultiStart(Cloud::ConstPtr source, const std::vector<Eigen
         if (!ok[i]) continue;
         if (best < 0 || probabilities[i] > probabilities[best]) best = i;
     }
+    stats_.best = best;
     if (best < 0) return false;
 
     T_map_body = results[best];

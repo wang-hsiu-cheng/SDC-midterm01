@@ -1,6 +1,7 @@
 #ifndef LOCALIZATION_NDT_MATCHER_H_
 #define LOCALIZATION_NDT_MATCHER_H_
 
+#include <memory>
 #include <vector>
 
 #include <Eigen/Dense>
@@ -18,13 +19,14 @@ public:
         double step_size = 0.2;
         double transformation_epsilon = 0.01;
         int max_iterations = 35;
+        int num_threads = 0;  // 多起點平行的執行緒數；0 = 每個起點一條（上限為核心數）
     };
 
     using Cloud = pcl::PointCloud<pcl::PointXYZ>;
 
     explicit NdtMatcher(const Config& config);
 
-    void SetTarget(Cloud::ConstPtr target) { ndt_.setInputTarget(target); }
+    void SetTarget(Cloud::ConstPtr target);
 
     // T_map_body = Align(source, guess)；fitness 為對應點平均平方距離，僅作配準品質參考；
     // probability 為 NDT 的轉換機率（同一幀不同起點之間可比較，越大越好）
@@ -37,7 +39,15 @@ public:
                          Eigen::Matrix4f& T_map_body, double& fitness);
 
 private:
-    pcl::NormalDistributionsTransform<pcl::PointXYZ, pcl::PointXYZ> ndt_;
+    using Ndt = pcl::NormalDistributionsTransform<pcl::PointXYZ, pcl::PointXYZ>;
+
+    // PCL 的 NDT 把迭代狀態存在物件內，不能多執行緒共用同一個；每個起點各用一個實例，
+    // 每個實例的計算與單執行緒逐起點跑完全相同，所以結果不因平行而改變。
+    Ndt& Instance(std::size_t index);
+
+    Config config_;
+    Cloud::ConstPtr target_;
+    std::vector<std::unique_ptr<Ndt>> ndts_;
 };
 
 }  // namespace localization

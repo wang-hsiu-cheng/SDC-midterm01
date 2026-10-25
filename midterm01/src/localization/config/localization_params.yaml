@@ -16,6 +16,7 @@
     ndt_step_size: 0.2
     ndt_transformation_epsilon: 0.01
     ndt_max_iterations: 35
+    ndt_threads: 0                # 多起點平行的執行緒數；0 = 每個起點一條，1 = 序列
 
     # IMU
     imu_topic: /imu/data

@@ -34,6 +34,25 @@ struct PlyFrameInfo {
     std::string path;
 };
 
+// 背景預取的一幀：已縮放、降採樣完成的 NDT 輸入，以及（需要發佈時才有的）原始彩色點雲
+struct PreparedFrame {
+    pcl::PointCloud<pcl::PointXYZ>::Ptr input;
+    pcl::PointCloud<pcl::PointXYZRGB>::Ptr raw_color;
+    bool ok = false;
+    double load_ms = 0.0;
+};
+
+// 各階段耗時累計（ms），用來在結尾印出平均值
+struct StageTimes {
+    double load = 0.0, wait = 0.0, map = 0.0, ndt = 0.0, estimate = 0.0;
+    void Add(double l, double w, double m, double n, double e) { load += l; wait += w; map += m; ndt += n; estimate += e; }
+    void Log(const rclcpp::Logger& logger, std::size_t frames) const {
+        const double n = frames > 0 ? static_cast<double>(frames) : 1.0;
+        RCLCPP_INFO(logger, "Mean ms/frame: load+prep=%.1f (main waited %.1f) submap=%.1f ndt=%.1f estimate-section=%.1f",
+                    load / n, wait / n, map / n, ndt / n, estimate / n);
+    }
+};
+
 // 主節點只做 I/O、流程調度與 publish；演算法在 ImuProcessor / MapManager / NdtMatcher / StateEstimator。
 class LocalizationApp {
 public:
@@ -45,7 +64,7 @@ private:
     bool LoadMap();
     bool IndexPlyFiles(const std::string& directory_path);
     bool LoadPlyFrame(const PlyFrameInfo& frame, pcl::PointCloud<pcl::PointXYZ>::Ptr& cloud,
-                      pcl::PointCloud<pcl::PointXYZRGB>::Ptr& color_cloud) const;
+                      pcl::PointCloud<pcl::PointXYZRGB>::Ptr& color_cloud, bool need_color) const;
     bool LoadInitialPose(Eigen::Matrix4f& pose) const;
 
     pcl::PointCloud<pcl::PointXYZ>::Ptr ScalePlyPointCloud(const pcl::PointCloud<pcl::PointXYZ>::ConstPtr& input, double scale) const;

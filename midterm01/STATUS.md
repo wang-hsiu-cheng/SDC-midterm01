@@ -162,6 +162,22 @@ IMU ─────────────────────────�
 - 注意：GNSS 參考點與 Kaggle GT 的參考點可能有約 0.5 m 的 lever arm 差異（init_guess 相對 GNSS 為縱向 −0.49、橫向 +0.25 m），本地 E 的絕對值僅供相對比較。
 - PLY body 的 roll 約 −6~−8°、pitch 約 1~6°，是持續存在的姿態，不是 init 的雜訊。
 
+## 7.1 延遲優化（分支 perf/latency-opt，基於 master 138d6df）
+
+目標：不改變輸出位姿，降低每幀延遲。基準 = master 的 `Track1_result.txt`（3011 幀）。
+
+| 項目 | 做法 | 為何無損 |
+|---|---|---|
+| 多起點 NDT 平行 | 每個起點一個獨立 NDT 實例，OpenMP 平行（`ndt_threads`，0=每起點一條） | 每個實例計算與序列版相同，勝出規則不變（依序比較、機率嚴格較大者勝） |
+| fitness 只算勝出者 | `getFitnessScore` 會重建 kd-tree，原本 5 起點各算一次 | 落選者的 fitness 不會被使用 |
+| PLY 只讀一次 | 彩色點雲只在 `publish_frames` 時才轉 | 輸入點雲相同 |
+| 背景預取下一幀 | 讀檔＋縮放＋降採樣用 `std::async` 提前做 | 只用該幀自己的資料，不看未來位姿，仍 causal |
+| 分階段計時 | diag.csv 新增 load_ms / wait_ms / map_ms / ndt_ms | — |
+
+結果（Track1 全長，8 核）：位姿與基準 **逐位元一致**（`cmp` 通過）。每幀 ms（不含讀檔）：基準 mean 294 / median 201 / p95 827，優化後 mean 126 / median 84 / p95 343；讀檔約 56 ms 已移到背景（主執行緒平均只等 0.5 ms）。
+⚠ 基準的計時是在同時有多組 run 競爭 CPU 時取得，倍率（約 2.3×，含讀檔約 2.9×）偏樂觀，需在空閒 CPU 下重測 master 版確認。
+下一步候選：NDT 迭代本身（目前瓶頸，受最慢起點限制）、自訂 ASCII PLY 解析。
+
 ## 8. Kaggle 提交紀錄
 
 | 日期時間 | Track | 對應實驗 | Public | 當日已用 | 備註 |

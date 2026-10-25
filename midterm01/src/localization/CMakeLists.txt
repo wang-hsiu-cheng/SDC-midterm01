@@ -22,6 +22,7 @@ find_package(rosbag2_storage REQUIRED)
 find_package(PCL REQUIRED)
 find_package(Eigen3 REQUIRED)
 find_package(Boost REQUIRED COMPONENTS filesystem system)
+find_package(OpenMP REQUIRED)
 
 include_directories(
   include
@@ -46,6 +47,7 @@ ament_target_dependencies(localization_core
 target_link_libraries(localization_core
   ${PCL_LIBRARIES}
   Eigen3::Eigen
+  OpenMP::OpenMP_CXX
 )
 
 add_executable(matcher_bench src/matcher_bench.cpp)

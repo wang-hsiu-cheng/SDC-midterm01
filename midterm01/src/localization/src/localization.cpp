@@ -4,6 +4,7 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <future>
 #include <sstream>
 
 #include <pcl/PCLPointCloud2.h>
@@ -38,7 +39,7 @@ int LocalizationApp::Start(int argc, char** argv) {
         return -1;
     }
     diag_file_.open(output_path.string() + ".diag.csv");
-    diag_file_ << "idx,converged,fitness,mahalanobis_sq,inflation,speed,gyro_bias,beta_deg,imu_samples,ms\n";
+    diag_file_ << "idx,converged,fitness,mahalanobis_sq,inflation,speed,gyro_bias,beta_deg,imu_samples,ms,load_ms,wait_ms,map_ms,ndt_ms\n";
 
     if (!IndexPlyFiles(ply_path_) || !LoadMap()) {
         Shutdown();
@@ -106,6 +107,7 @@ bool LocalizationApp::LoadParameters() {
     declare_double("ndt_step_size", ndt_config_.step_size);
     declare_double("ndt_transformation_epsilon", ndt_config_.transformation_epsilon);
     declare_int("ndt_max_iterations", ndt_config_.max_iterations);
+    declare_int("ndt_threads", ndt_config_.num_threads);
 
     declare_int("bias_min_samples", bias_min_samples_);
     declare_double("bias_max_stddev", bias_max_stddev_);
@@ -204,15 +206,17 @@ bool LocalizationApp::IndexPlyFiles(const std::string& directory_path) {
 
 bool LocalizationApp::LoadPlyFrame(const PlyFrameInfo& frame,
                                    pcl::PointCloud<pcl::PointXYZ>::Ptr& cloud,
-                                   pcl::PointCloud<pcl::PointXYZRGB>::Ptr& color_cloud) const {
+                                   pcl::PointCloud<pcl::PointXYZRGB>::Ptr& color_cloud, const bool need_color) const {
     pcl::PCLPointCloud2 packed_cloud;
     if (pcl::io::loadPLYFile(frame.path, packed_cloud) < 0) return false;
 
     cloud = std::make_shared<pcl::PointCloud<pcl::PointXYZ>>();
     pcl::fromPCLPointCloud2(packed_cloud, *cloud);
 
-    color_cloud = std::make_shared<pcl::PointCloud<pcl::PointXYZRGB>>();
-    pcl::fromPCLPointCloud2(packed_cloud, *color_cloud);
+    if (need_color) {
+        color_cloud = std::make_shared<pcl::PointCloud<pcl::PointXYZRGB>>();
+        pcl::fromPCLPointCloud2(packed_cloud, *color_cloud);
+    }
     return !cloud->empty();
 }
 
@@ -330,14 +334,33 @@ bool LocalizationApp::RunLocalization() {
     std::size_t processed = 0, skipped_updates = 0;
     double inflation_sum = 0.0;
 
-    for (const auto& frame : ply_frames_) {
-        if (!rclcpp::ok()) break;
-        if (max_frames_ > 0 && processed >= static_cast<std::size_t>(max_frames_)) break;
-
+    // 下一幀的讀檔、縮放、降採樣只用到該幀自己的資料，與目前幀的位姿估計無關，所以可以提前在背景做
+    const std::size_t frame_limit = max_frames_ > 0
+        ? std::min(ply_frames_.size(), static_cast<std::size_t>(max_frames_)) : ply_frames_.size();
+    auto prepare = [this](const std::size_t index) {
+        PreparedFrame prepared;
+        const auto start = std::chrono::steady_clock::now();
         pcl::PointCloud<pcl::PointXYZ>::Ptr raw_cloud;
-        pcl::PointCloud<pcl::PointXYZRGB>::Ptr raw_color;
-        if (!LoadPlyFrame(frame, raw_cloud, raw_color)) return false;
-        const auto input = FilterInputCloud(ScalePlyPointCloud(raw_cloud, ply_scale_));
+        prepared.ok = LoadPlyFrame(ply_frames_[index], raw_cloud, prepared.raw_color, publish_frames_);
+        if (prepared.ok) prepared.input = FilterInputCloud(ScalePlyPointCloud(raw_cloud, ply_scale_));
+        prepared.load_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        return prepared;
+    };
+    std::future<PreparedFrame> pending;
+    if (frame_limit > 0) pending = std::async(std::launch::async, prepare, 0);
+    StageTimes totals;
+
+    for (std::size_t index = 0; index < frame_limit; ++index) {
+        if (!rclcpp::ok()) break;
+        const auto& frame = ply_frames_[index];
+
+        const auto wait_start = std::chrono::steady_clock::now();
+        PreparedFrame prepared = pending.get();
+        const double wait_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - wait_start).count();
+        if (index + 1 < frame_limit) pending = std::async(std::launch::async, prepare, index + 1);
+        if (!prepared.ok) return false;
+        const auto& input = prepared.input;
+        const auto& raw_color = prepared.raw_color;
         const bool input_ok = static_cast<int>(input->size()) >= min_input_points_;
 
         const bool first = (processed == 0);
@@ -367,7 +390,10 @@ bool LocalizationApp::RunLocalization() {
         }
         prev_timestamp_ns = frame.timestamp_ns;
 
+        const auto map_start = std::chrono::steady_clock::now();
         if (map_manager.Update(guess.block<3, 1>(0, 3))) matcher.SetTarget(map_manager.submap());
+        const double map_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - map_start).count();
+        double ndt_ms = 0.0;
 
         bool converged = false;
         double fitness = -1.0;
@@ -382,7 +408,9 @@ bool LocalizationApp::RunLocalization() {
                 start.block<3, 1>(0, 3) += static_cast<float>(offset) * forward;
                 starts.push_back(start);
             }
+            const auto ndt_start = std::chrono::steady_clock::now();
             converged = matcher.AlignMultiStart(input, starts, candidate, fitness);
+            ndt_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ndt_start).count();
             if (converged) {
                 if (first) {
                     // 第 0 幀：init_guess 帶雜訊，直接以 NDT 結果作為濾波器初值
@@ -405,9 +433,11 @@ bool LocalizationApp::RunLocalization() {
             PublishFrame(input, color, map_manager.submap(), pose, frame.timestamp_ns);
         }
         WritePose(pose);
+        totals.Add(prepared.load_ms, wait_ms, map_ms, ndt_ms, ms);
         diag_file_ << processed << ',' << converged << ',' << fitness << ',' << info.mahalanobis_sq << ','
                    << info.inflation << ',' << estimator.speed() << ',' << estimator.bias() << ','
-                   << estimator.beta() * 180.0 / M_PI << ',' << imu_interval.sample_count << ',' << ms << '\n';
+                   << estimator.beta() * 180.0 / M_PI << ',' << imu_interval.sample_count << ',' << ms << ',' << prepared.load_ms << ',' << wait_ms << ','
+                   << map_ms << ',' << ndt_ms << '\n';
         ++processed;
         rclcpp::spin_some(node_);
 
@@ -418,6 +448,7 @@ bool LocalizationApp::RunLocalization() {
                         estimator.beta() * 180.0 / M_PI, pose(0, 3), pose(1, 3), fitness, info.inflation, ms);
         }
     }
+    totals.Log(node_->get_logger(), processed);
     RCLCPP_INFO(node_->get_logger(), "Finished: %zu poses, %zu frames without NDT update, mean R inflation %.2f.",
                 processed, skipped_updates, processed > 1 ? inflation_sum / static_cast<double>(processed - 1) : 1.0);
     return processed > 0;

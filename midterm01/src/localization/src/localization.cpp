@@ -108,6 +108,7 @@ bool LocalizationApp::LoadParameters() {
     declare_double("ndt_transformation_epsilon", ndt_config_.transformation_epsilon);
     declare_int("ndt_max_iterations", ndt_config_.max_iterations);
     declare_int("ndt_threads", ndt_config_.num_threads);
+    declare_int("ndt_point_threads", ndt_config_.point_threads);
 
     declare_int("bias_min_samples", bias_min_samples_);
     declare_double("bias_max_stddev", bias_max_stddev_);

@@ -7,6 +7,15 @@
 
 namespace localization {
 
+namespace {
+
+// 0 = 自動：留兩個核心給主執行緒與背景預取（核心被占滿時，OpenMP 執行緒會被排擠而明顯變慢）
+int PointThreads(const NdtMatcher::Config& config) {
+    return config.point_threads > 0 ? config.point_threads : std::max(1, omp_get_num_procs() - 2);
+}
+
+}  // namespace
+
 NdtMatcher::NdtMatcher(const Config& config) : config_(config) { Instance(0); }
 
 NdtMatcher::Ndt& NdtMatcher::Instance(std::size_t index) {
@@ -16,6 +25,7 @@ NdtMatcher::Ndt& NdtMatcher::Instance(std::size_t index) {
         ndt->setStepSize(config_.step_size);
         ndt->setTransformationEpsilon(config_.transformation_epsilon);
         ndt->setMaximumIterations(config_.max_iterations);
+        ndt->SetPointThreads(PointThreads(config_));
         if (target_) ndt->setInputTarget(target_);
         ndts_.push_back(std::move(ndt));
     }
@@ -53,9 +63,11 @@ bool NdtMatcher::AlignMultiStart(Cloud::ConstPtr source, const std::vector<Eigen
     stats_.iterations.assign(count, 0);
     stats_.ms.assign(count, 0.0);
 
-    const int threads = std::max(1, std::min(config_.num_threads > 0 ? config_.num_threads : count, count));
-#pragma omp parallel for num_threads(threads) schedule(static, 1)
-    for (int i = 0; i < count; ++i) {
+    // 單次 align 內已平行時，多起點改序列，避免兩層平行互相搶核心
+    const int threads = PointThreads(config_) > 1
+                            ? 1
+                            : std::max(1, std::min(config_.num_threads > 0 ? config_.num_threads : count, count));
+    const auto align_start = [&](const int i) {
         Ndt& ndt = *ndts_[i];
         const auto start = std::chrono::steady_clock::now();
         Cloud aligned;
@@ -66,6 +78,13 @@ bool NdtMatcher::AlignMultiStart(Cloud::ConstPtr source, const std::vector<Eigen
         ok[i] = ndt.hasConverged() && results[i].allFinite();
         stats_.iterations[i] = ndt.getFinalNumIteration();
         stats_.ms[i] = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    };
+    if (threads > 1) {
+#pragma omp parallel for num_threads(threads) schedule(static, 1)
+        for (int i = 0; i < count; ++i) align_start(i);
+    } else {
+        // 不進 OpenMP 區域：libgomp 對巢狀區域不使用執行緒池，內層（逐點導數）每次都要重新建立執行緒
+        for (int i = 0; i < count; ++i) align_start(i);
     }
 
     // 選擇規則與逐起點序列版相同：依序比較，機率嚴格較大者勝出

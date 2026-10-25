@@ -35,6 +35,7 @@ add_library(localization_core
   src/imu_processor.cpp
   src/map_manager.cpp
   src/ndt_matcher.cpp
+  src/ordered_parallel_ndt.cpp
   src/state_estimator.cpp
 )
 ament_target_dependencies(localization_core

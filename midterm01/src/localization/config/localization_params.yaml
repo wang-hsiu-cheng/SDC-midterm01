@@ -17,6 +17,7 @@
     ndt_transformation_epsilon: 0.01
     ndt_max_iterations: 35
     ndt_threads: 0                # 多起點平行的執行緒數；0 = 每個起點一條，1 = 序列
+    ndt_point_threads: 0          # 單次 align 內逐點導數的執行緒數（結果逐位元不變）；0 = 自動（核心數-2），1 = 序列；>1 時多起點改序列
 
     # IMU
     imu_topic: /imu/data

@@ -10,6 +10,8 @@
 #include <pcl/point_types.h>
 #include <pcl/registration/ndt.h>
 
+#include "localization/ordered_parallel_ndt.h"
+
 namespace localization {
 
 class NdtMatcher {
@@ -21,6 +23,9 @@ public:
         int max_iterations = 35;
         // 多起點平行的執行緒數；0 = 每個起點一條（上限為核心數）
         int num_threads = 0;
+        // 單次 align 內逐點導數的執行緒數；0 = 自動（核心數 - 2），1 = 序列。大於 1 時多起點改為序列
+        // （避免執行緒過度訂閱）。結果與 PCL 逐位元相同，與此值無關（見 OrderedParallelNdt）
+        int point_threads = 0;
     };
 
     using Cloud = pcl::PointCloud<pcl::PointXYZ>;
@@ -48,7 +53,7 @@ public:
                          Eigen::Matrix4f& T_map_body, double& fitness);
 
 private:
-    using Ndt = pcl::NormalDistributionsTransform<pcl::PointXYZ, pcl::PointXYZ>;
+    using Ndt = OrderedParallelNdt;
 
     // PCL 的 NDT 把迭代狀態存在物件內，不能多執行緒共用同一個；每個起點各用一個實例，
     // 每個實例的計算與單執行緒逐起點跑完全相同，所以結果不因平行而改變。

@@ -1,0 +1,29 @@
+# Track3 乾淨基準參數：只有 scan matching，沒有 IMU/GNSS/濾波/初始搜尋。
+# ply_scale 沿用 localization_params_Track3.yaml；matcher 以 -p matcher:=<名稱> 覆寫。
+/**:
+  ros__parameters:
+    matcher: ndt                  # icp | gicp | ndt | ms_ndt | robust_icp | kiss_icp
+
+    # 點雲與地圖前處理
+    map_voxel_leaf_size: 1.0
+    input_voxel_leaf_size: 0.5
+    min_input_points: 10
+    ply_scale: 7.5
+    submap_half_size: 50.0
+    submap_half_height: 15.0
+
+    # NDT / MS-NDT（數值沿用 localization_params_Track3.yaml）
+    ndt_resolution: 3.0
+    ndt_step_size: 0.2
+    ndt_transformation_epsilon: 0.01
+    ndt_max_iterations: 35
+    ms_ndt_resolutions: [6.0, 4.0, 3.0]   # 由粗到細，最後一層 = 單尺度 NDT；地圖只有 1 m 體素，< 3 m 的格子點數不足會發散
+
+    # ICP / G-ICP / Robust ICP / KISS-ICP
+    max_iterations: 50
+    transformation_epsilon: 1.0e-6
+    max_correspondence_distance: 3.0   # m；KISS-ICP 改用自適應門檻
+    huber_delta: 1.0                   # Robust ICP
+    kiss_initial_threshold: 2.0
+    kiss_min_motion_threshold: 0.1
+    kiss_max_range: 30.0

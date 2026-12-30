@@ -75,6 +75,26 @@ target_link_libraries(localization
   Boost::system
 )
 
+add_executable(localization_baseline
+  src/localization_baseline.cpp
+  src/baseline_matchers.cpp
+)
+ament_target_dependencies(localization_baseline
+  rclcpp
+  sensor_msgs
+  geometry_msgs
+  nav_msgs
+  tf2
+  tf2_ros
+  pcl_conversions
+)
+target_link_libraries(localization_baseline
+  ${PCL_LIBRARIES}
+  Eigen3::Eigen
+  Boost::filesystem
+  Boost::system
+)
+
 add_executable(map_modified src/map_modified.cpp)
 ament_target_dependencies(map_modified
   rclcpp
@@ -100,6 +120,7 @@ target_link_libraries(visualization
 install(
   TARGETS
     localization
+    localization_baseline
     map_modified
     visualization
   DESTINATION lib/${PROJECT_NAME}

@@ -79,7 +79,7 @@
 | 8 | `meas_sigma_yaw_deg`（NDT yaw 量測標準差） | 讓陀螺儀多主導 yaw | 4 | 4 | 4 | §4-16（Track1／2 E −0.06／−0.08；Track3 Kaggle 1.87→1.85，§4-33） |
 | 9 | `process_sigma_accel_bias`（加速度零偏過程雜訊） | 降低 NDT 縱向創新被當成 `ba` | 0.01 | 0.002 | 0.002 | T3：太早轉彎與轉彎後縱橫向偏移改善（§4-24） |
 | 10 | ZUPT 加速度均值條件＋靜止 `ba` 偽量測（`zupt_accel_mean_max` 0.08、`zupt_sigma_accel_bias` 0.01） | 避免以穩定小加速度起步被誤判成靜止 | – | ✓ | – | Track2 發散→收斂（§4-11） |
-| 11 | YawBank（yaw 假設庫） | 車速 >1 m/s 後 9 個 yaw 偏移各跑一份濾波器，150 幀後以 fitness 承諾 | – | ✓ | – | Track2 E 200→2.27（§4-11） |
+| 11 | YawBank（yaw 假設庫） | 車速 >1 m/s 後 9 個 yaw 偏移各跑一份濾波器，150 幀後以 fitness 承諾 | – | ✓ | – | Track2 E 200→2.27（§4-11；加牆面方向先驗後實測承諾 0°、關閉的本地 E 1.707 vs 開啟 1.751，§4-39） |
 | 12 | 釘住行進偏角 beta | `init_sigma_beta_deg` 0.01、`process_sigma_beta` 1e-6 | – | ✓ | – | §4-11 |
 | 13 | 第 0 幀牆面方向先驗（`RoadHeadingPrior`） | 地圖牆面主方向修正靜止起步的初始 yaw（差 >25° 放棄） | – | ✓ | – | T2 E 2.277→1.751（§4-17） |
 | 14 | 地圖軌跡線航向量測（`TrailHeading`） | 取位姿高度 ±0.5 m、前後 12 m 的圖層點做 PCA 線擬合，線方向當 yaw 量測（σ 1.5°，每 3 幀，靜止不量） | – | – | ✓ | T3 紅燈結束的突然偏轉 +4.1°→+0.5°（§4-23、§4-25） |
@@ -266,6 +266,9 @@ Track1／3 的 raw_ply、map、`map_downsampled_1m.pcd`、init_guess、db3 齊�
    - 限制：最近點距離不是 NDT 機率，**跨尺度的值不可比**（只比同尺度內最小值位置）；每個位置只測一幀。
    - **結論**：停等位置的縱向（≤0.5 m）與橫向（≤0.5 m，`l2` 否定往右推）對 public 位置 RMSE 合計貢獻約 0.1 m 以內；剩餘 public 誤差主要在行駛段的尺度耦合縱向誤差與 yaw（無真值）。沒有明確可修的大偏差 → 建議維持 `p5` 凍結。
 
+38. **ZUPT 開關對照（10/28，簡報備用頁用；Track3 `p5` yaml 只加 `-p zupt_enabled:=false`，run `zoff3`，全長 3142 行，提交 `097c22c`、工作區乾淨）**：紅燈停等（第 948–2179 幀）結束時相對停等起點——位移 **6.8 m**（開 ZUPT 的 `p5` 0.7 m）、yaw 變化 **−45.6°**（`p5` +0.7°）、陀螺零偏估計 **+0.0098 rad/s**（`p5` −0.0041，與靜止窗口估得的 −0.0041 一致）；關閉時第 948–1570 幀位移約 1–2 m、yaw 約 −2°，第 1630 幀之後位移、yaw、零偏才明顯漂移。與 §4-2 舊值（位移 6.6 m 相符；yaw 漂移 19°）不同，舊值來自舊版本，簡報用本次數字。注意：Kaggle 3.98→2.46 是 ZUPT 加尺度 8.5→7.5 一起的結果，不是 ZUPT 單獨。尺度備用頁（`b1_scale`）用既有 `ss3`／`sc3` 掃尺度輸出（`zb0` 位姿，100–1300／1400–2950 幀，未重跑）：行駛段最佳尺度約 7.5，停車期間升到 8.3–9.1，轉彎段 6.5–9.2 散開；停等時單幀最佳尺度與平移耦合，只看趨勢。
+39. **Track2 YawBank 開關對照（10/28；現行 `097c22c`；兩個 run 都 `-p gnss_prior_enabled:=false`，nb2 另加 `-p yaw_bank_enabled:=false`；run `nb2`，全長 3299 行，工作區乾淨；對照組是 `rhp2`〔提交 `5d73bca`，GNSS 關、YawBank 開〕）**：對 GNSS 的本地 E **YawBank 開 1.751、關 1.707**（位置 RMSE 1.169 vs 1.183 m、yaw RMSE 2.91° vs 2.62°）。`rhp2` 的 YawBank 在第 261–410 幀追蹤 9 個 yaw 假設，**承諾的偏移是 0°（不改變濾波器 yaw）**，承諾後兩條軌跡完全重合；差異只在 261–410 幀（開：位置誤差較小、yaw 誤差到 −11°；關：反之）。→ **現行 Track2 的 YawBank 沒有實質作用**，§4-11 的「E 200→2.27」是加入牆面方向先驗（§4-17）之前的數字。推論（未驗證）：Track2 yaw 的修正主要來自牆面方向先驗。限制：對照組 `rhp2` 是舊提交，同設定在現行程式碼下是否逐位元相同未重驗；只有本地 E（GNSS 先驗關），沒有 Kaggle；最終版 `g2b`（Kaggle 0.77）仍開 YawBank，關閉後的 Kaggle 分數沒有驗證，yaml 未改。
+
 ## 5. 失敗嘗試與設計決策（報告用）
 
 | 嘗試 | 結果 | 結論 |
@@ -288,18 +291,19 @@ Track1／3 的 raw_ply、map、`map_downsampled_1m.pcd`、init_guess、db3 齊�
 > 10/28：使用者決定約 16 小時後停止實驗、開始做簡報；Kaggle 結案 10/29 09:00（簡報同時寄出）。建議時間切分：前 ~10 小時做 Track3 研究（下方 P1），最後 ~4 小時凍結版本、驗證可重現，其餘做簡報。
 
 **已完成（摘要，細節見 §2、§4）**
-- [x] 正式結果：Track1＝`gb`（1.13）、Track2＝`g2b`（0.77）、Track3＝`bt1`（1.87）；yaml 已設定，`result/.gitignore` 只追蹤 `Track*_result.txt` 與 `result_*.csv`；使用者已在 master 合併。
+- [x] 正式結果：Track1＝`gb`（1.13）、Track2＝`g2b`（0.77）、Track3＝`p5`（1.74）；yaml 已設定，`result/.gitignore` 只追蹤 `Track*_result.txt` 與 `result_*.csv`；使用者已在 master 合併並重建（10/29，使用者回報；重建後的 `cmp` 尚未驗證）。
 - [x] 位元不變驗證：預設（關閉各功能）Track1／2／3 全長與 `rhp1s4`／`rhp2`／`bt1` 相同；Track3 純 yaml 全長 `gOff3` == `bt1`；Track1／2 GNSS 版純 yaml 全長（`v1c`／`v2c`）與 `gb`／`g2b` 及官方結果檔相同。
 - [x] 失敗旋鈕與未使用功能已移除（§2、§5）：floor、`ScaleEstimator`、yaw 多起點、`ply_aniso_x`、`SideBalance`、`GroundHeightPrior` 等。
 - [x] 地圖軌跡線航向量測（`TrailHeading`）、GNSS 先驗（Track1／2）、牆面方向先驗（Track2）皆已實作並採用。
+- [x] 簡報（10/29）：`midterm01/slides/presentation.html`（圖片內嵌，單檔）與 `presentation.pdf`，12 頁（投影片英文、講稿中文；末頁深色）；原始碼 `deck_template.html`／`build_deck.py`；圖在 `slides_figs/`（中文）與 `slides_figs_en/`（英文），名詞對照 `slides_figs/slides_glossary.md`。這些檔案**尚未提交 git**。
 
 **P0 結案前必做**
 - [x] 純 yaml **全長**重現 Track1／2 的 GNSS 版（10/28，`v1c`／`v2c`，提交 `3d36c4d`，與 `gb`／`g2b`／官方結果檔逐位元相同）。
 - [ ] 使用者：把 master／`worktree-diag-final-fitness`／`submit-final` tag 推上 GitHub（遠端 `origin/master` 停在 `36a3179`，GitHub 上兩個 csv 仍是舊版）。
-- [ ] 使用者：在 Kaggle 選定三個 track 的最終提交（`result_1.csv`＝`gb`、`result_2.csv`＝`g2b`、`result_3.csv`＝`bt1` 或之後更好的 Track3 版），簡報寄 neal516.en14@nycu.edu.tw。
+- [ ] 使用者：在 Kaggle 選定三個 track 的最終提交（`result_1.csv`＝`gb`、`result_2.csv`＝`g2b`、`result_3.csv`＝`p5`），簡報（`presentation.pdf`／`presentation.html`）寄 neal516.en14@nycu.edu.tw。
 - [ ] 凍結：最終版本確定後，在 master 目錄重新 `colcon build` 並跑一次對照 `cmp`（master 的 `build/`、`install/` 常是舊的）。
 
-**P1 Track3 還能研究的方向（距 baseline 1.29 差 0.58；public 只評約 157–1257 幀，轉彎〔約 2400–2800 幀〕在 private，無法用 Kaggle 驗證，只能靠使用者目視）**
+**P1 Track3 還能研究的方向（距 baseline 1.29 差 0.45（`p5` 1.74）；10/28 起已停止實驗，未做的只剩第 7、8、9 項；public 只評約 157–1257 幀，轉彎〔約 2400–2800 幀〕在 private，無法用 Kaggle 驗證，只能靠使用者目視）**
 依「預期收益／成本」排序。除註明外都是只改 yaml、全長 Track3 一個 run 即可驗證，可平行跑；每個都要先確認 Track1／2 位元不變（只動 Track3 的 yaml 時自動成立）。
 1. **（已完成，採用；Kaggle 1.87→1.85，§4-33）`meas_sigma_yaw_deg` 2→4（yaml）**：Track1 的 `yb1`→`rhp1s4`（唯一差異就是 σ_yaw 4）Kaggle 1.62→1.52（−0.10），Track2 本地 E −0.08（§4-16）。Track3 尚未試，且會動到 public 區段。**最高優先。**
 2. **（已做，無變化，不採用，§4-33）釘住 beta（yaml）**：`init_sigma_beta_deg` 0.01、`process_sigma_beta` 1e-6（Track2 的設定）。Track3 的 beta 在轉彎後掉到 −3～−6° 不回（§4-18），釘住可能減少轉彎後橫向漂移。
@@ -326,7 +330,7 @@ Track1／3 的 raw_ply、map、`map_downsampled_1m.pcd`、init_guess、db3 齊�
 - [x] **地圖軌跡點雲（建圖車軌跡）可否用作航向／橫向先驗？** 使用者確認可使用（先前擔心的 `tl`／`th` 類疑慮已排除），已實作航向量測 `TrailHeading`（§4-23），Track3 採用。
 - [x] GNSS 先驗：官方文件明文允許（使用者說明），已實作並套用到 Track1／2（§4-31／32，Kaggle public Track1 1.13、Track2 0.77）；先前「不用 GNSS」是自訂目標，不是競賽規則。
 - [x] 多相機點雲：`3cameras_ply` 只有 Track1；Track1 單幀測試無準度優勢（§4-21／22），不為 Track3 投入（自行產生需 GPU，也無效益證據）。
-- [ ] 組號（Kaggle team name）、兩位成員學號（寫報告用）。Track2 baseline 為 1.92（使用者提供）。
+- [ ] 兩位成員學號與 Kaggle team name（寫報告、E3 檔名 `<ID1>_<ID2>` 用）。已知：組別 Team 7、成員 Hsiu-Cheng Wang（簡報封面，10/29）；另一位成員資料尚未記錄。Track2 baseline 為 1.92（使用者提供）。
 - 已決：GNSS 官方文件明文允許，Track1／2 演算法內使用（§4-31／32）；A 以 IMU 姿態 yaw 當搜尋「候選」（最終由 NDT 決定）視為合規。
 
 ## 8. 關鍵實驗（commit／設定→結果）
